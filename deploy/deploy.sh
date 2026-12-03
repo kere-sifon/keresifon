@@ -13,7 +13,7 @@ cd "$REPO_ROOT"
 REGISTRY="${REGISTRY:-nexus-lan.keresifon.com}"
 IMAGE="${IMAGE:-$REGISTRY/docker-hosted/keresifon}"
 NAMESPACE="keresifon"
-APP_URL="${APP_URL:-http://192.168.2.242:3000/}"
+APP_URL="${APP_URL:-https://keresifon.k8s.keresifon.com/}"
 KEYCHAIN_SERVICE="${KEYCHAIN_SERVICE:-nexus-k8s-pull}"   # macOS Keychain item holding the k8s-pull password
 export KUBECONFIG="${KUBECONFIG:-$HOME/homelab-k8s/kubeconfig}"
 
