@@ -2,9 +2,12 @@ name: Deploy
 
 # Build, push to the homelab Nexus registry, and roll out to homelab-k8s.
 # One-time setup (namespace, pull secret, RBAC, GitHub secrets): deploy/ci/README.md.
+# censcan (central security scan) runs first on every PR and on pushes to main/develop/dev.
+# Deploy only runs on a push to main (or a manual run) and only if the scan passed.
 on:
+  pull_request:
   push:
-    branches: [main]
+    branches: [main, develop, dev]
     paths-ignore:
       - "**.md"
   workflow_dispatch:
@@ -14,21 +17,46 @@ on:
         required: false
         default: ""
 
-# One deploy at a time; a newer push waits rather than racing the rollout.
+# main: one deploy at a time, never cancelled mid-rollout. Everything else: newest run wins.
 concurrency:
-  group: deploy-homelab-keresifon
-  cancel-in-progress: false
+  group: ${{ github.ref == 'refs/heads/main' && 'deploy-homelab-keresifon' || format('scan-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
+  id-token: write   # censcan's upload to ci-triage (OIDC)
 
 jobs:
+  censcan:
+    uses: kere-sifon/censcan/.github/workflows/scan.yml@main
+
+  # Branch flow rule (moved from the old ci.yml): only develop or dev may merge into main.
+  promotion-gate:
+    name: Main promotion gate
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require develop or dev as source branch
+        env:
+          HEAD_REF: ${{ github.head_ref }}   # via env, never interpolated into the script
+        run: |
+          case "$HEAD_REF" in
+            develop|dev) echo "Promotion source OK: $HEAD_REF" ;;
+            *) echo "::error::Only develop or dev may merge into main."; exit 1 ;;
+          esac
+
   deploy:
+    needs: censcan
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    permissions:
+      contents: read   # the deploy job itself doesn't need the OIDC token
     # Runner pod in the homelab cluster (label homelab-k8s). GitHub-hosted runners can't reach Nexus or the cluster.
     runs-on: homelab-k8s
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Log in to Nexus
         run: echo "${{ secrets.NEXUS_PUSH_PASSWORD }}" | docker login nexus-lan.keresifon.com -u "${{ secrets.NEXUS_PUSH_USER }}" --password-stdin
