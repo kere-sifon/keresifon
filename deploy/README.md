@@ -1,9 +1,10 @@
 # Deploying keresifon
 
 The site runs as a Next.js **standalone** container on **homelab-k8s**, built for
-`linux/amd64`, pushed to the self-hosted **Nexus** registry, and rolled out with
-`deploy/deploy.sh`. The same script is used locally from the Mac and by the
-GitHub Actions pipeline (`.github/workflows/deploy.yml`) on the `homelab-k8s` runner pod.
+`linux/amd64` and pushed to the self-hosted **Nexus** registry. GitHub Actions
+(`.github/workflows/deploy.yml`) builds on the `homelab-k8s` runner, scans the
+image, and calls `homelab-gitops` `bump-image.yml` to commit the tag.
+Argo CD syncs `apps/keresifon`. The pipeline has no kubeconfig.
 
 ## Topology
 
@@ -13,7 +14,7 @@ GitHub Actions pipeline (`.github/workflows/deploy.yml`) on the `homelab-k8s` ru
 | Namespace        | `keresifon` (Pod Security: `restricted`)           |
 | Service          | `ClusterIP` port 3000, behind the shared `lab` Gateway (`192.168.2.239`) |
 | App URL (health) | `https://keresifon.k8s.keresifon.com/`             |
-| Image tag        | short git SHA (`-dirty-<ts>` when the tree is dirty) |
+| Image tag        | full commit SHA from CI (`github.sha`); the cluster is on `970abfa` until the next promote |
 | Pull secret      | `nexus-pull` (docker-registry, user `k8s-pull`)    |
 
 Traffic enters through the shared Gateway `lab` (`gateway` namespace,
@@ -24,65 +25,43 @@ HTTPS; the HTTPRoute attaches only to the `https` listener.
 
 | Path                        | Purpose                                             |
 | --------------------------- | --------------------------------------------------- |
-| `deploy.sh`                 | build + push + apply + rollout wait + health check  |
-| `k8s/namespace.yaml`        | `keresifon` namespace (applied out-of-band)         |
-| `k8s/deployment.yaml`       | 2 replicas, non-root, read-only rootfs, probes on `/` |
-| `k8s/service.yaml`          | ClusterIP on port 3000                              |
-| `k8s/route.yaml`            | HTTPRoute `keresifon.k8s.keresifon.com` → Service port 3000 |
-| `k8s/kustomization.yaml`    | bundles deployment, service, and route (no namespace) |
-| `ci/rbac.yaml`              | least-privilege `github-deployer` ServiceAccount    |
-| `ci/make-kubeconfig.sh`     | emits the deployer kubeconfig for the CI secret     |
-| `ci/README.md`              | one-time CI / RBAC / runner setup                   |
+| `deploy.sh`                 | local: pull secret, or an emergency build / apply   |
+| `k8s/`                      | previous manifests; the applied copies live in homelab-gitops `apps/keresifon` |
+| `ci/rbac.yaml`              | old `github-deployer` account; delete after the first Argo rollout |
+| `ci/README.md`              | registry secrets and the gitops app secrets         |
 
-## Local deploy (from the Mac)
+## Local helper (from the Mac)
 
-Prerequisites:
+The normal rollout is the GitHub workflow. `deploy.sh` remains for the pull
+secret and for an emergency apply before `autoSync` is turned on.
 
 - Docker with `buildx`, logged in to `nexus-lan.keresifon.com`.
-- `kubectl` with an **admin** kubeconfig at `~/homelab-k8s/kubeconfig`
-  (or set `KUBECONFIG`).
+- `kubectl` with an admin kubeconfig at `~/homelab-k8s/kubeconfig`.
 - The `k8s-pull` registry password stored once in the macOS Keychain:
   ```bash
   security add-generic-password -s nexus-k8s-pull -a k8s-pull -w
   ```
 
-Commands:
-
 ```bash
-deploy/deploy.sh            # build + push + roll out (default)
-deploy/deploy.sh build      # build + push only
-deploy/deploy.sh apply      # roll out an existing tag (TAG=... or current SHA)
 deploy/deploy.sh secrets    # create/refresh the namespace + nexus-pull secret
+deploy/deploy.sh build      # build + push only (short git SHA)
 ```
 
-Useful overrides (env vars): `TAG`, `REGISTRY`, `IMAGE`, `APP_URL`,
-`KUBECONFIG`, `SYNC_SECRETS=0` (skip namespace/secret management).
-
-## Image tags
-
-`deploy.sh` tags each build with the short git SHA and renders the manifest with
-that tag at apply time, so a rollout never silently reverts to the tag committed
-in `k8s/deployment.yaml`. To redeploy a known-good image:
-
-```bash
-TAG=<sha> deploy/deploy.sh apply
-```
+Once `autoSync` is true, do not run `deploy/deploy.sh apply`. Argo puts the tag
+from homelab-gitops back.
 
 ## Rollback
 
-```bash
-kubectl -n keresifon rollout undo deploy/keresifon          # previous revision
-kubectl -n keresifon rollout undo deploy/keresifon --to-revision=N
-# or redeploy a specific image:
-TAG=<known-good-sha> deploy/deploy.sh apply
-```
+Revert the bump commit in homelab-gitops (or dispatch this workflow with the
+previous tag). Argo syncs that tag. `kubectl rollout undo` only lasts until the
+next sync once `autoSync` is true.
 
 ## CI deploy
 
-Merges to `main` trigger `.github/workflows/deploy.yml`, which runs this same
-script on the `homelab-k8s` runner with `SYNC_SECRETS=0`. See
-[`ci/README.md`](ci/README.md) for the one-time admin setup (namespace, pull
-secret, RBAC, kubeconfig secret, runner).
+Merges to `main` trigger `.github/workflows/deploy.yml`: censcan, build and push
+(`github.sha`), image scan, then `bump-image.yml` on `apps/keresifon`. Argo CD
+applies the commit. See [`ci/README.md`](ci/README.md). `autoSync` is still false
+on the first adopt, so that commit waits for a manual sync until it is set true.
 
 ## Cloudflare Tunnel
 

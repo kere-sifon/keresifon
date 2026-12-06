@@ -1,9 +1,10 @@
 name: Deploy
 
-# Build, push to the homelab Nexus registry, and roll out to homelab-k8s.
-# One-time setup (namespace, pull secret, RBAC, GitHub secrets): deploy/ci/README.md.
-# censcan (central security scan) runs first on every PR and on pushes to main/develop/dev.
-# Deploy only runs on a push to main (or a manual run) and only if the scan passed.
+# Build, push to the homelab Nexus registry, then commit the tag to homelab-gitops.
+# Argo CD rolls it out. This workflow has no cluster credentials.
+# One-time setup: deploy/ci/README.md.
+# censcan runs first on every PR and on pushes to main/develop/dev.
+# Build, image scan, and promote run on a push to main (or a manual run) and only if censcan passed.
 on:
   pull_request:
   push:
@@ -13,11 +14,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing image tag to roll out (skips build). Blank = build current commit."
+        description: "Existing image tag to promote (skips build). Blank = build the current commit."
         required: false
         default: ""
 
-# main: one deploy at a time, never cancelled mid-rollout. Everything else: newest run wins.
+# main: one promote at a time, never cancelled mid-rollout. Everything else: newest run wins.
 concurrency:
   group: ${{ github.ref == 'refs/heads/main' && 'deploy-homelab-keresifon' || format('scan-{0}', github.ref) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -30,7 +31,7 @@ jobs:
   censcan:
     uses: kere-sifon/censcan/.github/workflows/scan.yml@main
 
-  # Branch flow rule (moved from the old ci.yml): only develop or dev may merge into main.
+  # Branch flow rule: only develop or dev may merge into main.
   promotion-gate:
     name: Main promotion gate
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
@@ -47,72 +48,59 @@ jobs:
             *) echo "::error::Only develop or dev may merge into main."; exit 1 ;;
           esac
 
-  deploy:
+  build:
     needs: censcan
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.tag == '')
     permissions:
-      contents: read   # the deploy job itself doesn't need the OIDC token
-    # Runner pod in the homelab cluster (label homelab-k8s). GitHub-hosted runners can't reach Nexus or the cluster.
+      contents: read
+    # Runner pod in the homelab cluster. GitHub-hosted runners can't reach Nexus.
     runs-on: homelab-k8s
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Log in to Nexus
         run: echo "${{ secrets.NEXUS_PUSH_PASSWORD }}" | docker login nexus-lan.keresifon.com -u "${{ secrets.NEXUS_PUSH_USER }}" --password-stdin
 
-      - name: Kubeconfig (github-deployer, keresifon namespace only)
+      - name: Build and push
         run: |
-          mkdir -p "$RUNNER_TEMP/kube"
-          echo "${{ secrets.KUBE_CONFIG_B64 }}" | base64 --decode > "$RUNNER_TEMP/kube/config"
-          chmod 600 "$RUNNER_TEMP/kube/config"
-          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
-
-      - name: Ensure kubectl on PATH
-        run: |
-          if command -v kubectl >/dev/null 2>&1; then
-            echo "Using kubectl already on PATH: $(command -v kubectl)"
-          else
-            found=""
-            for candidate in /usr/local/bin/kubectl /usr/bin/kubectl "$HOME/bin/kubectl"; do
-              if [ -x "$candidate" ]; then
-                found="$candidate"
-                break
-              fi
-            done
-            if [ -n "$found" ]; then
-              dir="$(dirname "$found")"
-              echo "PATH=$dir:$PATH" >> "$GITHUB_ENV"
-              export PATH="$dir:$PATH"
-              echo "Using $found"
-            else
-              mkdir -p "$HOME/bin"
-              curl -fsSL -o "$HOME/bin/kubectl" https://dl.k8s.io/release/v1.31.4/bin/linux/amd64/kubectl
-              chmod +x "$HOME/bin/kubectl"
-              echo "PATH=$HOME/bin:$PATH" >> "$GITHUB_ENV"
-              export PATH="$HOME/bin:$PATH"
-              echo "Downloaded kubectl to $HOME/bin/kubectl"
-            fi
-          fi
-          kubectl version --client
-
-      - name: Build, push and roll out
-        env:
-          # github-deployer cannot touch Secrets/Namespaces; those are managed from the Mac.
-          SYNC_SECRETS: "0"
-          TAG: ${{ github.event.inputs.tag }}
-        run: |
-          chmod +x deploy/deploy.sh
-          if [ -n "$TAG" ]; then deploy/deploy.sh apply; else unset TAG; deploy/deploy.sh all; fi
-
-      - name: Show state on failure
-        if: failure()
-        run: |
-          kubectl -n keresifon get pods -o wide || true
-          kubectl -n keresifon get events --sort-by=.lastTimestamp | tail -20 || true
+          docker buildx build --platform linux/amd64 \
+            -t "nexus-lan.keresifon.com/docker-hosted/keresifon:${{ github.sha }}" --push .
 
       - name: Clean up credentials
         if: always()
-        run: |
-          rm -rf "$RUNNER_TEMP/kube"
-          docker logout nexus-lan.keresifon.com || true
+        run: docker logout nexus-lan.keresifon.com || true
+
+  image-scan:
+    needs: [censcan, build]
+    if: |
+      always() &&
+      needs.censcan.result == 'success' &&
+      (needs.build.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && github.event.inputs.tag != ''))
+    uses: kere-sifon/censcan/.github/workflows/scan.yml@main
+    with:
+      runner: homelab-k8s
+      image-ref: nexus-lan.keresifon.com/docker-hosted/keresifon:${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && github.event.inputs.tag || github.sha }}
+    secrets:
+      CENSCAN_REGISTRY_USER: ${{ secrets.NEXUS_PUSH_USER }}
+      CENSCAN_REGISTRY_TOKEN: ${{ secrets.NEXUS_PUSH_PASSWORD }}
+
+  promote:
+    needs: image-scan
+    if: |
+      always() &&
+      needs.image-scan.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    uses: kere-sifon/homelab-gitops/.github/workflows/bump-image.yml@main
+    with:
+      app: keresifon
+      image: nexus-lan.keresifon.com/docker-hosted/keresifon
+      tag: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && github.event.inputs.tag || github.sha }}
+    secrets:
+      GITOPS_APP_CLIENT_ID: ${{ secrets.GITOPS_APP_CLIENT_ID }}
+      GITOPS_APP_PRIVATE_KEY: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
