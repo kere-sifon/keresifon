@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Build, push and roll out keresifon to homelab-k8s.
-# Used by GitHub Actions (kere-sifon self-hosted runner) and locally from the Mac.
+# Local helper for the Nexus pull secret, and for an emergency build or apply.
+# GitHub Actions does not call this script. It builds and pushes on the homelab
+# runner, then homelab-gitops bump-image.yml commits the tag and Argo CD syncs.
+# Once apps/keresifon autoSync is true, `apply` fights Argo: selfHeal puts the
+# gitops tag back. Roll back by reverting that commit.
 #   deploy/deploy.sh            build + push + deploy
 #   deploy/deploy.sh build      build + push only
 #   deploy/deploy.sh apply      deploy an existing tag (TAG=... or current git sha)
