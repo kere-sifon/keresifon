@@ -3,7 +3,7 @@
 The site runs as a Next.js **standalone** container on **homelab-k8s**, built for
 `linux/amd64` and pushed to the self-hosted **Nexus** registry. GitHub Actions
 (`.github/workflows/deploy.yml`) builds on the `homelab-k8s` runner, scans the
-image, and calls `homelab-gitops` `bump-image.yml` to commit the tag.
+image, and commits the tag to `homelab-gitops`.
 Argo CD syncs `apps/keresifon`. The pipeline has no kubeconfig.
 
 ## Topology
@@ -59,7 +59,8 @@ next sync once `autoSync` is true.
 ## CI deploy
 
 Merges to `main` trigger `.github/workflows/deploy.yml`: censcan, build and push
-(`github.sha`), image scan, then `bump-image.yml` on `apps/keresifon`. Argo CD
+(`github.sha`), image scan, then `promote` commits the tag to `apps/keresifon`
+(same steps as homelab-gitops `bump-image.yml`, inlined because this repo is public). Argo CD
 applies the commit. See [`ci/README.md`](ci/README.md). `autoSync` is still false
 on the first adopt, so that commit waits for a manual sync until it is set true.
 

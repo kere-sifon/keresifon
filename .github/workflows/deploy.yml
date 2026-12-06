@@ -90,17 +90,96 @@ jobs:
       CENSCAN_REGISTRY_USER: ${{ secrets.NEXUS_PUSH_USER }}
       CENSCAN_REGISTRY_TOKEN: ${{ secrets.NEXUS_PUSH_PASSWORD }}
 
+  # Same steps as homelab-gitops bump-image.yml. A public repo cannot call a reusable
+  # workflow from a private one, so they are inlined here. Keep the two in step.
   promote:
     needs: image-scan
     if: |
       always() &&
       needs.image-scan.result == 'success' &&
       (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
-    uses: kere-sifon/homelab-gitops/.github/workflows/bump-image.yml@main
-    with:
-      app: keresifon
-      image: nexus-lan.keresifon.com/docker-hosted/keresifon
-      tag: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && github.event.inputs.tag || github.sha }}
-    secrets:
-      GITOPS_APP_CLIENT_ID: ${{ secrets.GITOPS_APP_CLIENT_ID }}
-      GITOPS_APP_PRIVATE_KEY: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: bump-keresifon
+      cancel-in-progress: false
+    steps:
+      # Write token for homelab-gitops only, minted per run from the gitops GitHub App.
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.GITOPS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          owner: kere-sifon
+          repositories: homelab-gitops
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kere-sifon/homelab-gitops
+          ref: main
+          token: ${{ steps.token.outputs.token }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set the tag, commit, push (retries if another bump landed first)
+        shell: bash
+        env:
+          APP: keresifon
+          IMAGE: nexus-lan.keresifon.com/docker-hosted/keresifon
+          TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && github.event.inputs.tag || github.sha }}
+          SOURCE: ${{ github.repository }}@${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          file="apps/$APP/kustomization.yaml"
+          test -f "$file" || { echo "$file not found: onboard the app in homelab-gitops first"; exit 1; }
+          git config user.name "homelab-gitops-bot"
+          git config user.email "homelab-gitops-bot@users.noreply.github.com"
+          git fetch --quiet origin main
+          git checkout -B main origin/main
+          for attempt in 1 2 3 4 5; do
+            if ! git pull --rebase origin main; then
+              git rebase --abort >/dev/null 2>&1 || true
+              git fetch --quiet origin main
+              git reset --quiet --hard origin/main
+              echo "rebase failed (attempt $attempt), retrying"
+            else
+              out=$(python3 scripts/set_image.py "$file" "$IMAGE" "$TAG")
+              echo "$out"
+              if [ "$out" = "unchanged" ]; then
+                echo "### \`$APP\` unchanged at \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              if git diff --quiet -- "$file"; then
+                echo "set_image.py reported a change but $file is unmodified"
+                exit 1
+              fi
+              git add -- "$file"
+              git commit --quiet -m "$APP: $TAG" -m "From $SOURCE" -m "$RUN_URL"
+              if git push origin HEAD:main; then
+                {
+                  echo "### \`$APP\` -> \`$TAG\`"
+                  echo ""
+                  echo "From $SOURCE"
+                  echo ""
+                  echo "$RUN_URL"
+                } >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              echo "push rejected (attempt $attempt), retrying"
+              git fetch --quiet origin main
+              git reset --quiet --hard origin/main
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              sleep $((attempt * 3))
+            fi
+          done
+          echo "### \`$APP\` bump failed after 5 attempts" >> "$GITHUB_STEP_SUMMARY"
+          echo "gave up after 5 attempts"
+          exit 1
