@@ -85,6 +85,7 @@ jobs:
     uses: kere-sifon/censcan/.github/workflows/scan.yml@main
     with:
       runner: homelab-k8s
+      scans: container   # source scans already ran in censcan; this checks the pushed image only
       image-ref: nexus-lan.keresifon.com/docker-hosted/keresifon:${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && github.event.inputs.tag || github.sha }}
     secrets:
       CENSCAN_REGISTRY_USER: ${{ secrets.NEXUS_PUSH_USER }}
