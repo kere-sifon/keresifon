@@ -2,7 +2,7 @@ name: Deploy
 
 # Build, push to the homelab Nexus registry, then commit the tag to homelab-gitops.
 # Argo CD rolls it out. This workflow has no cluster credentials.
-# One-time setup: deploy/ci/README.md.
+# Setup, secrets and rollback: docs/deploy.md.
 # censcan runs first on every PR and on pushes to main/develop/dev.
 # Build, image scan, and promote run on a push to main (or a manual run) and only if censcan passed.
 on:
