@@ -9,12 +9,15 @@ merge to main ──► censcan
                     └─ homelab-k8s runner (LAN)
                          ├─ docker buildx --platform linux/amd64 --push  (tag = github.sha)
                          ├─ censcan image-scan of that tag
-                         └─ homelab-gitops bump-image.yml
+                         └─ promote: commit the tag to homelab-gitops
                               └─ Argo CD syncs apps/keresifon
 ```
 
 The build runs on the **`homelab-k8s`** runner because GitHub-hosted runners
-cannot reach Nexus. `bump-image.yml` only talks to GitHub.
+cannot reach Nexus. `promote` only talks to GitHub. It is a copy of homelab-gitops
+`bump-image.yml`, not a call to it: this repo is public, homelab-gitops is
+private, and GitHub does not let a public repo call a private repo's workflow.
+Keep the two in step.
 
 ## Security model
 
