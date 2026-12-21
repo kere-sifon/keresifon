@@ -40,9 +40,9 @@ const projects: Project[] = [
     problem:
       "Preserving the Igbo language for the next generation — a heritage project for my family.",
     outcome:
-      "Rebuilt on Vertex AI RAG Engine (text-embedding-005, Gemini 2.0 Flash), migrated off a local FAISS/Ollama stack and provisioned end-to-end with Terraform + OIDC. Ingested 1M curated Igbo-English pairs from a 19.5M-row NLLB dataset, reaching a RAGAS answer-relevancy of 0.833, served via FastAPI with retrieval scoring and citations.",
+      "Started as fine-tuning on SageMaker, then moved to retrieval because fine-tuning gave no traceability and the costs climbed. Retrieval now runs on a local FAISS index over 1M curated Igbo-English pairs drawn from a 19.5M-row NLLB dataset, at about 98 ms per query (down from 60–90 s), with a MongoDB Atlas corrections layer that a nightly job folds back into the live index. A live ops dashboard exposed an embedding mismatch in my own pipeline; after the fix, the verified RAGAS answer-relevancy is 0.594, lower than the earlier inflated 0.833 but honest.",
     note: "My wife and I both carry Igbo heritage. This one is for our children.",
-    tech: ["Vertex AI RAG", "Gemini 2.0 Flash", "text-embedding-005", "Terraform", "RAGAS", "FastAPI"],
+    tech: ["FAISS", "nomic-embed-text", "MongoDB Atlas", "RAGAS", "FastAPI", "Open WebUI"],
     links: [
       { label: "Repo", href: "https://github.com/kere-sifon/igbo-rag", type: "github" },
     ],
@@ -70,6 +70,36 @@ const projects: Project[] = [
     links: [
       { label: "Repo", href: "https://github.com/kere-sifon/k8s-cost-agent", type: "github" },
     ],
+  },
+  {
+    name: "Censcan: Central Security Scanning",
+    kind: "Personal",
+    problem:
+      "One security scanning policy for every repository, instead of copy-pasted pipelines.",
+    outcome:
+      "Central scanning for every repo in my GitHub organization: each repo adds a three-line caller workflow, while scan selection, scanner versions, gates and exceptions live in one place as policy-as-code. Runs Trivy, Semgrep, gitleaks, OWASP ZAP and SonarQube Cloud on self-hosted runners in Kubernetes, and gates the deploy pipeline of this very site.",
+    tech: ["GitHub Actions", "Kubernetes (ARC)", "Trivy", "Semgrep", "gitleaks", "OWASP ZAP"],
+    links: [
+      { label: "Repo", href: "https://github.com/kere-sifon/censcan", type: "github" },
+    ],
+  },
+  {
+    name: "Homelab Kubernetes Platform",
+    kind: "Personal",
+    problem:
+      "Running my own sites and tools the way a platform team would: reproducible, observable and deployed by GitOps.",
+    outcome:
+      "A kubeadm cluster (one control plane, four workers across two Proxmox nodes) built from Terraform and Ansible. This site deploys through it: a push to main is scanned by Censcan, built on an in-cluster runner, pushed to a private Nexus registry, scanned again, and the new image tag is committed to a GitOps repo that Argo CD rolls out. The pipeline holds no cluster credentials. Monitored with Prometheus, Grafana, Loki and Alertmanager.",
+    tech: ["Kubernetes", "Argo CD", "Terraform", "Ansible", "Proxmox", "Nexus", "Grafana"],
+  },
+  {
+    name: "Proxmox VM Agent",
+    kind: "Personal",
+    problem:
+      "Provisioning lab VMs safely, without clicking through a console or guessing at capacity.",
+    outcome:
+      "A capacity-aware agent that checks a Proxmox node's resources before it proposes a build, then plans and applies the change with Terraform as separate steps and verifies the VM afterwards. Exposed as an MCP server, runs in the homelab cluster and is used from Claude Desktop, with Claude on AWS Bedrock behind it for other front ends.",
+    tech: ["MCP", "Proxmox", "Terraform", "AWS Bedrock", "Kubernetes"],
   },
   {
     name: "AI Log Monitoring System",

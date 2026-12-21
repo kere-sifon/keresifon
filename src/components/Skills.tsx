@@ -13,16 +13,17 @@ const skillGroups = [
       "RAGAS",
       "FastAPI",
       "FAISS",
+      "Weaviate",
       "SageMaker",
     ],
   },
   {
     label: "Container & Orchestration",
-    skills: ["OpenShift 4.x", "Kubernetes", "Docker", "Podman", "Helm", "Istio"],
+    skills: ["OpenShift 4.x", "Kubernetes", "Docker", "Podman", "Helm", "Istio", "Nexus", "JFrog Artifactory"],
   },
   {
     label: "Cloud & On-Prem",
-    skills: ["AWS", "GCP", "Azure", "OpenStack"],
+    skills: ["AWS", "GCP", "Azure", "OpenStack", "Proxmox", "Tailscale", "Cloudflare"],
   },
   {
     label: "IaC & Automation",
@@ -30,15 +31,15 @@ const skillGroups = [
   },
   {
     label: "CI/CD & GitOps",
-    skills: ["GitLab CI", "GitHub Actions", "Jenkins", "ArgoCD", "Azure DevOps"],
+    skills: ["GitLab CI", "GitHub Actions", "Self-hosted runners", "Jenkins", "ArgoCD", "Azure DevOps"],
   },
   {
     label: "Security & Quality",
-    skills: ["Checkmarx", "Mend", "CodeQL", "Trivy", "SonarCloud", "Bandit"],
+    skills: ["Checkmarx", "Mend", "CodeQL", "Trivy", "Semgrep", "gitleaks", "OWASP ZAP", "SonarCloud", "Bandit"],
   },
   {
     label: "Observability",
-    skills: ["Prometheus", "Grafana", "Datadog", "CloudWatch", "ELK", "Sentry"],
+    skills: ["Prometheus", "Grafana", "Loki", "Datadog", "CloudWatch", "ELK", "Sentry"],
   },
   {
     label: "Languages & Data",
